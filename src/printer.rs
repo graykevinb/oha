@@ -812,6 +812,7 @@ mod tests {
         let start = Instant::now() + Duration::from_millis(i * 20);
         RequestResult {
             rng: Pcg64Si::seed_from_u64(i),
+            url_index: 0,
             start_latency_correction: None,
             start,
             connection_time: Some(ConnectionTime {

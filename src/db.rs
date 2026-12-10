@@ -32,7 +32,10 @@ pub fn store(
     let mut affected_rows = 0;
 
     for request in request_records {
-        let req = client.generate_request(&mut request.rng.clone()).unwrap().1;
+        let req = client
+            .generate_request(&mut request.rng.clone(), request.url_index)
+            .unwrap()
+            .1;
         let url = req.uri();
         affected_rows += t.execute(
             "INSERT INTO oha (url, start, start_latency_correction, end, duration, status, len_bytes, run) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -69,6 +72,7 @@ mod test_db {
         let start = std::time::Instant::now();
         let test_val = RequestResult {
             rng: SeedableRng::seed_from_u64(0),
+            url_index: 0,
             status: hyper::StatusCode::OK,
             len_bytes: 100,
             start_latency_correction: None,

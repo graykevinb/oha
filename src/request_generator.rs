@@ -60,8 +60,9 @@ impl RequestGenerator {
     pub fn generate<R: Rng>(
         &self,
         rng: &mut R,
+        url_index: usize,
     ) -> Result<(Cow<'_, Url>, hyper::Request<Full<Bytes>>), RequestGenerationError> {
-        let url = self.url_generator.generate(rng)?;
+        let url = self.url_generator.generate(rng, url_index)?;
         let body = self.generate_body(rng);
 
         let mut builder = hyper::Request::builder()

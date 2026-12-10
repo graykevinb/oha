@@ -149,7 +149,8 @@ impl Client {
         client_state: &mut ClientStateHttp3,
     ) -> Result<RequestResult, ClientError> {
         let do_req = async {
-            let (_url, request, rng) = self.generate_request(&mut client_state.rng)?;
+            let url_index = self.request_generator.url_generator.next_index();
+            let (_url, request, rng) = self.generate_request(&mut client_state.rng, url_index)?;
             let start = std::time::Instant::now();
             let connection_time: Option<ConnectionTime> = None;
             let mut first_byte: Option<std::time::Instant> = None;
@@ -188,6 +189,7 @@ impl Client {
 
             let result = RequestResult {
                 rng,
+                url_index,
                 start_latency_correction: None,
                 start,
                 first_byte,
@@ -426,7 +428,7 @@ pub(crate) async fn setup_http3<R: Rng>(
     client: &Client,
     rng: &mut R,
 ) -> Result<(ConnectionTime, SendRequestHttp3), ClientError> {
-    let url = client.request_generator.url_generator.generate(rng)?;
+    let url = client.request_generator.url_generator.generate(rng, 0)?;
     // Whatever rng state, all urls should have the same authority
     let (connection_time, send_request) = client.connect_http3(&url, rng).await?;
 

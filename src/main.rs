@@ -139,6 +139,14 @@ Note: If qps is specified, burst will be ignored",
     urls_from_file: bool,
 
     #[arg(
+        help = "Select URLs in file order, wrapping at the end",
+        long,
+        requires = "urls_from_file",
+        conflicts_with = "rand_regex_url"
+    )]
+    sequential: bool,
+
+    #[arg(
         help = "A parameter for the '--rand-regex-url'. The max_repeat parameter gives the maximum extra repeat counts the x*, x+ and x{n,} operators will become.",
         default_value = "4",
         long,
@@ -419,21 +427,25 @@ async fn run(mut opts: Opts) -> anyhow::Result<()> {
             .filter(|line| !line.trim().is_empty())
             .map(|url_str| Url::parse(&url_str))
             .collect::<Result<Vec<_>, _>>()?;
-        UrlGenerator::new_multi_static(urls)
+        if opts.sequential {
+            UrlGenerator::new_sequential(urls)?
+        } else {
+            UrlGenerator::new_multi_static(urls)
+        }
     } else {
         UrlGenerator::new_static(Url::parse(&url)?)
     };
 
     if let Some(n) = opts.dump_urls {
         let mut rng = rand::rng();
-        for _ in 0..n {
-            let url = url_generator.generate(&mut rng)?;
+        for index in 0..n {
+            let url = url_generator.generate(&mut rng, index)?;
             println!("{url}");
         }
         return Ok(());
     }
 
-    let url = url_generator.generate(&mut rand::rng())?;
+    let url = url_generator.generate(&mut rand::rng(), 0)?;
 
     // Process form data or regular body first
     let has_form_data = !opts.form.is_empty();

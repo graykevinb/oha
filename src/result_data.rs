@@ -214,6 +214,7 @@ mod tests {
         let now = Instant::now();
         Ok(RequestResult {
             rng: SeedableRng::seed_from_u64(0),
+            url_index: 0,
             start_latency_correction: None,
             start: now,
             connection_time: Some(ConnectionTime {

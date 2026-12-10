@@ -58,6 +58,7 @@ pub struct ConnectionTime {
 /// a result for a request
 pub struct RequestResult {
     pub rng: Pcg64Si,
+    pub url_index: usize,
     // When the query should started
     pub start_latency_correction: Option<std::time::Instant>,
     /// When the query started
@@ -474,7 +475,7 @@ impl Client {
         }
 
         let mut rng = rand::rng();
-        let url = self.request_generator.url_generator.generate(&mut rng)?;
+        let url = self.request_generator.url_generator.generate(&mut rng, 0)?;
         // It automatically caches the result
         self.lookup(&url, &mut rng).await?;
         Ok(())
@@ -484,9 +485,10 @@ impl Client {
     pub fn generate_request<R: Rng + Copy>(
         &self,
         rng: &mut R,
+        url_index: usize,
     ) -> Result<(Cow<'_, Url>, Request<Full<Bytes>>, R), ClientError> {
         let snapshot = *rng;
-        let (url, mut req) = self.request_generator.generate(rng)?;
+        let (url, mut req) = self.request_generator.generate(rng, url_index)?;
         if self.proxy_url.is_some()
             && req.uri().scheme_str() == Some("http")
             && let Some(authority) = req.uri().authority()
@@ -694,7 +696,8 @@ impl Client {
         client_state: &mut ClientStateHttp1,
     ) -> Result<RequestResult, ClientError> {
         let do_req = async {
-            let (url, request, rng) = self.generate_request(&mut client_state.rng)?;
+            let url_index = self.request_generator.url_generator.next_index();
+            let (url, request, rng) = self.generate_request(&mut client_state.rng, url_index)?;
             let mut start = std::time::Instant::now();
             let mut first_byte: Option<std::time::Instant> = None;
             let mut connection_time: Option<ConnectionTime> = None;
@@ -744,7 +747,7 @@ impl Client {
                         let (send_request_redirect, new_status, len) = self
                             .redirect(
                                 url,
-                                rng,
+                                (rng, url_index),
                                 send_request,
                                 location,
                                 self.redirect_limit,
@@ -761,6 +764,7 @@ impl Client {
 
                     let result = RequestResult {
                         rng,
+                        url_index,
                         start_latency_correction: None,
                         start,
                         first_byte,
@@ -889,7 +893,8 @@ impl Client {
         client_state: &mut ClientStateHttp2,
     ) -> Result<RequestResult, ClientError> {
         let do_req = async {
-            let (_url, request, rng) = self.generate_request(&mut client_state.rng)?;
+            let url_index = self.request_generator.url_generator.next_index();
+            let (_url, request, rng) = self.generate_request(&mut client_state.rng, url_index)?;
             let start = std::time::Instant::now();
             let mut first_byte: Option<std::time::Instant> = None;
             let connection_time: Option<ConnectionTime> = None;
@@ -911,6 +916,7 @@ impl Client {
 
                     let result = RequestResult {
                         rng,
+                        url_index,
                         start_latency_correction: None,
                         start,
                         first_byte,
@@ -940,7 +946,7 @@ impl Client {
     async fn redirect<R: Rng + Send + Copy>(
         &self,
         base_url: Cow<'_, Url>,
-        seed: R,
+        request_seed: (R, usize),
         send_request: SendRequestHttp1,
         location: &http::header::HeaderValue,
         limit: usize,
@@ -971,7 +977,8 @@ impl Client {
             send_request = stream;
         }
 
-        let (request_url, mut request, _) = self.generate_request(&mut seed.clone())?;
+        let (mut seed, url_index) = request_seed;
+        let (request_url, mut request, _) = self.generate_request(&mut seed, url_index)?;
         if url.authority() != request_url.authority() {
             request.headers_mut().insert(
                 http::header::HOST,
@@ -1014,7 +1021,7 @@ impl Client {
         if let Some(location) = parts.headers.get("Location") {
             let (send_request_redirect, new_status, len) = Box::pin(self.redirect(
                 Cow::Owned(url),
-                seed,
+                request_seed,
                 send_request,
                 location,
                 limit - 1,
@@ -1068,7 +1075,7 @@ async fn setup_http2<R: Rng>(
     client: &Client,
     rng: &mut R,
 ) -> Result<(ConnectionTime, SendRequestHttp2), ClientError> {
-    let url = client.request_generator.url_generator.generate(rng)?;
+    let url = client.request_generator.url_generator.generate(rng, 0)?;
     let (connection_time, send_request) = client.connect_http2(&url, rng).await?;
 
     Ok((connection_time, send_request))
@@ -1112,7 +1119,7 @@ pub(crate) fn set_start_latency_correction<E>(
 
 pub async fn work_debug<W: Write>(w: &mut W, client: Arc<Client>) -> Result<(), ClientError> {
     let mut rng = Pcg64Si::from_rng(&mut rng());
-    let (url, request, _) = client.generate_request(&mut rng)?;
+    let (url, request, _) = client.generate_request(&mut rng, 0)?;
 
     writeln!(w, "{request:#?}")?;
 

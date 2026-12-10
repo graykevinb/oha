@@ -1,14 +1,19 @@
-use std::{borrow::Cow, string::FromUtf8Error};
+use std::{
+    borrow::Cow,
+    string::FromUtf8Error,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use rand::prelude::*;
 use rand_regex::Regex;
 use thiserror::Error;
 use url::{ParseError, Url};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum UrlGenerator {
     Static(Url),
     MultiStatic(Vec<Url>),
+    Sequential { urls: Vec<Url>, next: AtomicUsize },
     Dynamic(Regex),
 }
 
@@ -34,11 +39,33 @@ impl UrlGenerator {
         Self::MultiStatic(urls)
     }
 
+    pub fn new_sequential(urls: Vec<Url>) -> Result<Self, UrlGeneratorError> {
+        if urls.is_empty() {
+            return Err(UrlGeneratorError::NoURLs());
+        }
+        Ok(Self::Sequential {
+            urls,
+            next: AtomicUsize::new(0),
+        })
+    }
+
+    /// Reserve a position in the sequence shared by all request workers.
+    pub fn next_index(&self) -> usize {
+        match self {
+            Self::Sequential { next, .. } => next.fetch_add(1, Ordering::Relaxed),
+            _ => 0,
+        }
+    }
+
     pub fn new_dynamic(regex: Regex) -> Self {
         Self::Dynamic(regex)
     }
 
-    pub fn generate<R: Rng>(&self, rng: &mut R) -> Result<Cow<'_, Url>, UrlGeneratorError> {
+    pub fn generate<R: Rng>(
+        &self,
+        rng: &mut R,
+        index: usize,
+    ) -> Result<Cow<'_, Url>, UrlGeneratorError> {
         match self {
             Self::Static(url) => Ok(Cow::Borrowed(url)),
             Self::MultiStatic(urls) => {
@@ -48,6 +75,7 @@ impl UrlGenerator {
                     Err(UrlGeneratorError::NoURLs())
                 }
             }
+            Self::Sequential { urls, .. } => Ok(Cow::Borrowed(&urls[index % urls.len()])),
             Self::Dynamic(regex) => {
                 let generated = Distribution::<Result<String, FromUtf8Error>>::sample(regex, rng)?;
                 Ok(Cow::Owned(
@@ -72,7 +100,7 @@ mod tests {
     #[test]
     fn test_url_generator_static() {
         let url_generator = UrlGenerator::new_static(Url::parse("http://127.0.0.1/test").unwrap());
-        let url = url_generator.generate(&mut rand::rng()).unwrap();
+        let url = url_generator.generate(&mut rand::rng(), 0).unwrap();
         assert_eq!(url.host(), Some(Host::Ipv4(Ipv4Addr::new(127, 0, 0, 1))));
         assert_eq!(url.path(), "/test");
     }
@@ -89,10 +117,33 @@ mod tests {
             UrlGenerator::new_multi_static(urls.iter().map(|u| Url::parse(u).unwrap()).collect());
 
         for _ in 0..10 {
-            let url = url_generator.generate(&mut rand::rng()).unwrap();
+            let url = url_generator.generate(&mut rand::rng(), 0).unwrap();
             assert_eq!(url.host(), Some(Host::Ipv4(Ipv4Addr::new(127, 0, 0, 1))));
             assert!(urls.contains(&url.as_str()));
         }
+    }
+
+    #[test]
+    fn test_url_generator_sequential() {
+        let urls = ["/third", "/first", "/second"]
+            .map(|path| Url::parse(&format!("http://127.0.0.1{path}")).unwrap());
+        let url_generator = UrlGenerator::new_sequential(urls.to_vec()).unwrap();
+        let mut rng = Pcg64Si::seed_from_u64(0);
+        let mut initial_rng = rng;
+
+        for expected in urls.iter().cycle().take(5) {
+            let index = url_generator.next_index();
+            assert_eq!(
+                url_generator.generate(&mut rng, index).unwrap().as_ref(),
+                expected
+            );
+            // Reconstructing a request for a redirect or for SQLite leaves the cursor alone.
+            assert_eq!(
+                url_generator.generate(&mut rng, index).unwrap().as_ref(),
+                expected
+            );
+        }
+        assert_eq!(rng.next_u64(), initial_rng.next_u64());
     }
 
     #[test]
@@ -101,7 +152,7 @@ mod tests {
         let url_generator = UrlGenerator::new_dynamic(
             RandRegex::compile(&format!(r"http://127\.0\.0\.1{path_regex}"), 4).unwrap(),
         );
-        let url = url_generator.generate(&mut rand::rng()).unwrap();
+        let url = url_generator.generate(&mut rand::rng(), 0).unwrap();
         assert_eq!(url.host(), Some(Host::Ipv4(Ipv4Addr::new(127, 0, 0, 1))));
         assert!(
             Regex::new(path_regex)
@@ -121,8 +172,8 @@ mod tests {
             let rng: Pcg64Si = SeedableRng::from_rng(&mut rand::rng());
 
             assert_eq!(
-                url_generator.generate(&mut rng.clone()).unwrap(),
-                url_generator.generate(&mut rng.clone()).unwrap()
+                url_generator.generate(&mut rng.clone(), 0).unwrap(),
+                url_generator.generate(&mut rng.clone(), 0).unwrap()
             );
         }
     }
@@ -143,8 +194,8 @@ mod tests {
             let rng: Pcg64Si = SeedableRng::from_rng(&mut rand::rng());
 
             assert_eq!(
-                url_generator.generate(&mut rng.clone()).unwrap(),
-                url_generator.generate(&mut rng.clone()).unwrap()
+                url_generator.generate(&mut rng.clone(), 0).unwrap(),
+                url_generator.generate(&mut rng.clone(), 0).unwrap()
             );
         }
     }

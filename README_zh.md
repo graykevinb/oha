@@ -143,6 +143,8 @@ Options:
           Generate URL by rand_regex crate but dot is disabled for each query e.g. http://127.0.0.1/[a-z][a-z][0-9]. Currently dynamic scheme, host and port with keep-alive do not work well. See https://docs.rs/rand_regex/latest/rand_regex/struct.Regex.html for details of syntax.
       --urls-from-file
           Read the URLs to query from a file
+      --sequential
+          按文件顺序选择 URL，到达末尾后从头开始
       --max-repeat <MAX_REPEAT>
           A parameter for the '--rand-regex-url'. The max_repeat parameter gives the maximum extra repeat counts the x*, x+ and x{n,} operators will become. [default: 4]
       --dump-urls <DUMP_URLS>
@@ -312,7 +314,7 @@ http://domain.tld/foo
 
 这样的文件例如可以由访问日志生成，从而在服务器的不同页面之间产生更真实的负载分布。 
 
-使用这种 URL 指定方式时，每个请求都会发往文件中给出的某个随机 URL。
+默认情况下，每个请求都会从文件中随机选择一个 URL。使用 `oha --urls-from-file --sequential urls.txt` 可按文件顺序选择 URL，到达末尾后从头开始。并发工作线程共享同一个序列，并发请求到达服务器的顺序可能不同。
 
 # 贡献
 

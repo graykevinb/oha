@@ -55,6 +55,48 @@ async fn run<S: AsRef<OsStr>>(args: impl IntoIterator<Item = S>) {
     .await;
 }
 
+#[rstest]
+#[case::single_connection("1")]
+#[case::parallel_connections("3")]
+#[tokio::test]
+async fn test_sequential_urls_from_file(#[case] connections: &str) {
+    let (tx, rx) = kanal::unbounded();
+    let app = Router::new().route(
+        "/{name}",
+        get(move |Path(name): Path<String>| async move {
+            tx.send(name).unwrap();
+            "OK"
+        }),
+    );
+    let (listener, port) = bind_port().await;
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut urls = tempfile::NamedTempFile::new().unwrap();
+    for name in ["third", "first", "second"] {
+        writeln!(urls, "http://127.0.0.1:{port}/{name}").unwrap();
+    }
+
+    run([
+        OsStr::new("--urls-from-file"),
+        OsStr::new("--sequential"),
+        OsStr::new("-n"),
+        OsStr::new("5"),
+        OsStr::new("-c"),
+        OsStr::new(connections),
+        urls.path().as_os_str(),
+    ])
+    .await;
+
+    let mut received = std::iter::from_fn(|| rx.try_recv().unwrap()).collect::<Vec<_>>();
+    let mut expected = ["third", "first", "second", "third", "first"];
+    if connections != "1" {
+        // Requests on separate connections can arrive in a different order.
+        received.sort_unstable();
+        expected.sort_unstable();
+    }
+    assert_eq!(received, expected);
+}
+
 #[test]
 fn test_no_color_env_convention() {
     for value in ["1", ""] {
